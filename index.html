@@ -321,7 +321,18 @@ var S={routines:[],log:[],recipes:[],events:[],cycle:{p:[],fert:true,sym:{}},sho
 try{var d=JSON.parse(localStorage.getItem(KEY)||"null");if(d&&Array.isArray(d.routines)&&Array.isArray(d.log)&&Array.isArray(d.recipes))S=d}catch(e){}
 function norm(){if(!S.cycle||!Array.isArray(S.cycle.p))S.cycle={p:[],fert:true};if(!S.cycle.sym)S.cycle.sym={};if(!Array.isArray(S.shop))S.shop=[];migrateShop();if(!Array.isArray(S.events))S.events=[]}
 norm();
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S));return true}catch(e){toast("Storage is full. Remove a photo or two and try again.");return false}}
+var DB=null,IMGK={};
+function hk(s){var h=5381,i;for(i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeAt(i))|0;return"i"+(h>>>0).toString(36)+s.length.toString(36)}
+function save(){var puts=[],live={};
+  try{var j=JSON.stringify(S,function(k,v){if(DB&&typeof v==="string"&&v.slice(0,11)==="data:image/"){var q=hk(v);live[q]=1;if(!IMGK[q])puts.push([q,v]);return"idb:"+q}if(typeof v==="string"&&v.slice(0,4)==="idb:")live[v.slice(4)]=1;return v});localStorage.setItem(KEY,j)}
+  catch(e){toast("Couldn’t save. Your device may be out of space.");return false}
+  if(DB)try{var st=DB.transaction("i","readwrite").objectStore("i");puts.forEach(function(x){st.put(x[1],x[0]);IMGK[x[0]]=1});Object.keys(IMGK).forEach(function(k){if(!live[k]){st.delete(k);delete IMGK[k]}})}catch(e){}
+  return true}
+function hydrate(m){IMGK={};Object.keys(m).forEach(function(k){IMGK[k]=1});var r=function(x){return typeof x==="string"&&x.slice(0,4)==="idb:"?(m[x.slice(4)]||""):x};S.recipes.forEach(function(c){if(c.cover)c.cover=r(c.cover);if(c.shots)c.shots=c.shots.map(r).filter(Boolean)})}
+function initDB(cb){var done=false,f=function(){if(!done){done=true;cb()}};setTimeout(f,2500);
+  try{var q=indexedDB.open("planner-img",1);q.onupgradeneeded=function(){q.result.createObjectStore("i")};
+  q.onsuccess=function(){DB=q.result;try{var m={},c=DB.transaction("i","readonly").objectStore("i").openCursor();c.onsuccess=function(){var u=c.result;if(u){m[u.key]=u.value;u.continue()}else{hydrate(m);if(done)render();f()}};c.onerror=f}catch(e){f()}};q.onerror=f;q.onblocked=f}catch(e){f()}
+  try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}}
 function ymd(d){return d.getFullYear()+"-"+("0"+(d.getMonth()+1)).slice(-2)+"-"+("0"+d.getDate()).slice(-2)}
 var now=new Date(),TODAY=ymd(now);
 var U={tab:"routines",y:now.getFullYear(),m:now.getMonth(),sel:TODAY,q:"",fav:false,cy:now.getFullYear(),cm:now.getMonth(),all:false,cv:"month",meal:"",wk:dn(TODAY)-((dn(TODAY)+3)%7)};
@@ -535,7 +546,7 @@ var UN="kg|mg|g|ml|l|litres?|liters?|tsp|tbsp|cups?|oz|lbs?|pinch(?:es)?|cloves?
 function sing(w){w=w.toLowerCase();return w.length>3&&/ies$/.test(w)?w.slice(0,-3)+"y":/(ss|us)$/.test(w)?w:/(ches|shes|oes)$/.test(w)?w.slice(0,-2):/s$/.test(w)&&w.length>3?w.slice(0,-1):w}
 function qnum(q){q=q.trim().replace(",",".");var p=q.split(/\s+/),fr;if(q.indexOf("/")>-1){if(p.length===2){fr=p[1].split("/");return+p[0]+fr[0]/fr[1]}fr=p[0].split("/");return fr[0]/fr[1]}return parseFloat(q)}
 function unorm(u){u=(u||"").toLowerCase();return u==="litre"||u==="liter"||u==="litres"||u==="liters"?"l":u==="lbs"?"lb":/^(cup|clove|can|tin|slice|handful|pack|packet|stick)s$/.test(u)?u.slice(0,-1):u==="bunches"?"bunch":u==="pinches"?"pinch":u}
-function parseIng(t){t=String(t).trim();var m=t.match(new RegExp("^(\\d+\\s+\\d+/\\d+|\\d+/\\d+|\\d+(?:[.,]\\d+)?)\\s*(?:("+UN+")\\b\\.?)?\\s*(?:of\\s+)?(.*)$","i")),q=null,u="",name=t;
+function parseIng(t){t=String(t).trim();t=t.replace(/^(\d+(?:[.,]\d+)?)\s*[-–]\s*(\d+(?:[.,]\d+)?)(?=\s|[a-zA-Z])/,"$2");var m=t.match(new RegExp("^(\\d+\\s+\\d+/\\d+|\\d+/\\d+|\\d+(?:[.,]\\d+)?)\\s*(?:("+UN+")\\b\\.?)?\\s*(?:of\\s+)?(.*)$","i")),q=null,u="",name=t;
   if(m&&m[3].trim()){q=qnum(m[1]);u=unorm(m[2]);name=m[3].trim()}
   var base=name.split(",")[0].replace(/\(.*?\)/g,"").trim().toLowerCase().split(/\s+/).map(sing).join(" ");
   return{key:base||t.toLowerCase(),name:name,q:q,u:u}}
@@ -732,7 +743,7 @@ function cday(ds){var P=psorted(),info=dayInfo(ds),isStart=P.some(function(p){re
   modal('<h2>'+pretty(ds)+'</h2><p class="mute" style="margin-top:0">'+info.t+'</p>'+(st?'<p style="margin:0 0 12px;font-weight:700">'+esc(st)+'</p>':'')+'<div class="row" style="margin-top:0;flex-direction:column">'+(fut?'<p class="mute">You can’t log days that haven’t happened yet.</p>':(isStart?'':'<button class="btn acc" data-a="setStart" data-d="'+ds+'">Period started this day</button>')+(open&&!(open.e===ds)?'<button class="btn alt" data-a="setEnd" data-d="'+ds+'" data-id="'+open.id+'">Period ended this day</button>':'')+(isStart?'<button class="btn danger" data-a="delP" data-id="'+open.id+'">Remove this period</button>':'')+'<button class="btn alt" data-a="symD" data-d="'+ds+'">Log symptoms</button>')+'</div>')}
 /* ================= backup ================= */
 function backupJson(){return JSON.stringify(S,function(k,v){return(k==="cover"||k==="shots")?undefined:v})}
-function backup(){var used=(JSON.stringify(S).length/1e6).toFixed(1);modal('<h2>Backup</h2><p class="mute" style="margin-top:0">Your routines, recipes, calendar and period dates live on this device only. If you add the app to your Home Screen, the Home Screen version starts empty, so move your data across with this:</p><ol class="mute" style="margin:0 0 12px;padding-left:20px"><li>Here, tap <b>Copy backup</b> and paste it into Notes.</li><li>Open the Home Screen app, tap the download icon at the top, and paste the text into the box.</li><li>Tap <b>Restore from text</b>. Everything comes back and stays saved.</li></ol><p class="mute" style="margin-top:0">Recipe photos and screenshots are too big to copy, so they stay where they were added.</p><textarea class="bk" id="bt" aria-label="Backup text"></textarea><div class="msg" id="mg" role="status"></div><div class="row" style="margin-top:0"><button class="btn acc sm" data-a="copyBk">Copy backup</button><button class="btn alt sm" data-a="restore">Restore from text</button></div><p class="fine">Using about '+used+' MB of roughly 5 MB available.</p>');$("bt").value=backupJson()}
+function backup(){var used=(backupJson().length/1e6).toFixed(2);modal('<h2>Backup</h2><p class="mute" style="margin-top:0">Your routines, recipes, calendar and period dates live on this device only. If you add the app to your Home Screen, the Home Screen version starts empty, so move your data across with this:</p><ol class="mute" style="margin:0 0 12px;padding-left:20px"><li>Here, tap <b>Copy backup</b> and paste it into Notes.</li><li>Open the Home Screen app, tap the download icon at the top, and paste the text into the box.</li><li>Tap <b>Restore from text</b>. Everything comes back and stays saved.</li></ol><p class="mute" style="margin-top:0">Recipe photos and screenshots are too big to copy, so they stay where they were added. They’re stored separately, so they don’t fill up your planner’s space.</p><textarea class="bk" id="bt" aria-label="Backup text"></textarea><div class="msg" id="mg" role="status"></div><div class="row" style="margin-top:0"><button class="btn acc sm" data-a="copyBk">Copy backup</button><button class="btn alt sm" data-a="restore">Restore from text</button></div><p class="fine">Text data: about '+used+' MB. Photos have their own, much larger space.</p>');$("bt").value=backupJson()}
 function restore(){try{var d=JSON.parse($("bt").value);if(!d||!Array.isArray(d.routines)||!Array.isArray(d.log)||!Array.isArray(d.recipes))throw 0;
   var old={};S.recipes.forEach(function(r){old[r.id]=r});d.recipes.forEach(function(r){var o=old[r.id];if(o){if(!r.cover&&o.cover)r.cover=o.cover;if(!r.shots&&o.shots)r.shots=o.shots}});
   S=d;norm();save();closeM();render();toast("Restored")}catch(e){$("mg").textContent="That doesn’t look like a backup from this app."}}
@@ -836,7 +847,7 @@ document.addEventListener("change",function(e){var i=e.target.id,f=e.target.file
 document.addEventListener("keydown",function(e){
   if((e.key==="Enter"||e.key===" ")&&e.target.getAttribute&&e.target.getAttribute("role")==="button"&&e.target.dataset.a){e.preventDefault();e.target.click();return}
   if(e.key==="Escape"){if(ov().innerHTML)closeM();else if(CK)closeCk();else if($("c2").innerHTML)c2x();else if(RV)closeRv()}});
-render();
+initDB(render);
 </script>
 
 </body>
